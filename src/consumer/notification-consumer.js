@@ -58,6 +58,42 @@ class NotificationConsumer {
       },
     });
 
+    // 4. ORDER_DELIVERED Consumer
+    await startConsumer({
+      queueName: "notification_order_delivered_queue",
+      routingKey: "ORDER_DELIVERED",
+      handler: async (event) => {
+        if (!event.orderId || !event.userId || event.event !== "ORDER_DELIVERED" || event.corruptData) {
+          throw new Error("Invalid ORDER_DELIVERED event: Missing required fields or corrupted payload");
+        }
+        await this.notificationService.handleOrderDelivered(event);
+      },
+    });
+
+    // 5. RETURN_REQUESTED Consumer
+    await startConsumer({
+      queueName: "notification_return_requested_queue",
+      routingKey: "RETURN_REQUESTED",
+      handler: async (event) => {
+        if (!event.orderId || !event.userId || event.event !== "RETURN_REQUESTED" || event.corruptData) {
+          throw new Error("Invalid RETURN_REQUESTED event: Missing required fields or corrupted payload");
+        }
+        await this.notificationService.handleReturnRequested(event);
+      },
+    });
+
+    // 6. REFUND_PROCESSED Consumer
+    await startConsumer({
+      queueName: "notification_refund_processed_queue",
+      routingKey: "REFUND_PROCESSED",
+      handler: async (event) => {
+        if (!event.orderId || !event.userId || event.event !== "REFUND_PROCESSED" || event.corruptData) {
+          throw new Error("Invalid REFUND_PROCESSED event: Missing required fields or corrupted payload");
+        }
+        await this.notificationService.handleRefundProcessed(event);
+      },
+    });
+
     console.log("[Notification Consumers] All notification queues successfully registered and listening");
   }
 }

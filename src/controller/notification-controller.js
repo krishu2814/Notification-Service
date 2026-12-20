@@ -1,5 +1,5 @@
 const NotificationService = require("../service/notification-service");
-const { UnauthorizedError, NotFoundError } = require("../utils/errors/app-error");
+const { UnauthorizedError, ForbiddenError, NotFoundError } = require("../utils/errors/app-error");
 
 class NotificationController {
   constructor() {
@@ -29,10 +29,16 @@ class NotificationController {
   async getNotificationById(req, res, next) {
     try {
       const { id } = req.params;
+      const userId = req.user?.id || req.user?.userId || req.user?._id;
+      const userRole = req.user?.role;
       const notification = await this.notificationService.getNotificationById(id);
 
       if (!notification) {
         return next(new NotFoundError("Notification not found"));
+      }
+
+      if (userRole !== "admin" && String(notification.userId) !== String(userId)) {
+        return next(new ForbiddenError("Unauthorized: You do not have permission to view this notification"));
       }
 
       return res.status(200).json({

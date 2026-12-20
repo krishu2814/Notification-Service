@@ -27,9 +27,12 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       enum: [
         "ORDER_CONFIRMED",
+        "ORDER_DELIVERED",
         "ORDER_CANCELLED",
         "PAYMENT_FAILED",
         "PAYMENT_SUCCESS",
+        "RETURN_REQUESTED",
+        "REFUND_PROCESSED",
         "WELCOME_EMAIL",
         "CUSTOM",
       ],

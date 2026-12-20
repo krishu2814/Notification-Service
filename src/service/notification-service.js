@@ -2,6 +2,12 @@ const NotificationRepository = require("../repository/notification-repository");
 const { createTransporter } = require("../config/emailConfig");
 const { EMAIL_FROM } = require("../config/serverConfig");
 
+const formatMoney = (amount, currency = "INR") => {
+  const code = String(currency || "INR").toUpperCase();
+  const symbol = code === "INR" ? "₹" : code === "USD" ? "$" : `${code} `;
+  return `${symbol}${Number(amount || 0).toFixed(2)}`;
+};
+
 class NotificationService {
   constructor() {
     this.notificationRepository = new NotificationRepository();
@@ -184,6 +190,117 @@ class NotificationService {
 
   async getUserNotifications(userId) {
     return await this.notificationRepository.getNotificationsByUserId(userId);
+  }
+
+  /**
+   * Handles ORDER_DELIVERED event.
+   */
+  async handleOrderDelivered(event) {
+    const { orderId, userId, userEmail, deliveredAt, trackingNumber, totalAmount, currency, correlationId } = event;
+    const email = userEmail || `${userId}@ecommerce-customer.com`;
+    const subject = `📦 Order Delivered [Order #${orderId || "N/A"}]`;
+
+    const htmlContent = `
+      <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff;">
+        <h1 style="color: #0284c7; margin: 0 0 12px; font-size: 22px;">📦 Your Order Has Been Delivered</h1>
+        <p style="margin: 6px 0; color: #334155;"><strong>Order ID:</strong> ${orderId}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Delivered At:</strong> ${deliveredAt || new Date().toISOString()}</p>
+        ${trackingNumber ? `<p style="margin: 6px 0; color: #334155;"><strong>Tracking #:</strong> ${trackingNumber}</p>` : ""}
+        <p style="margin: 6px 0; color: #334155;"><strong>Total:</strong> ${formatMoney(totalAmount, currency)}</p>
+        <p style="color: #64748b; font-size: 13px;">Return eligibility begins from your delivery timestamp.</p>
+      </div>
+    `;
+
+    return await this._dispatchAndLog({
+      userId: String(userId || "guest"),
+      orderId: String(orderId),
+      recipientEmail: email,
+      type: "ORDER_DELIVERED",
+      subject,
+      htmlContent,
+      correlationId,
+      metadata: { deliveredAt, trackingNumber, totalAmount, currency, eventTimestamp: event.timestamp },
+    });
+  }
+
+  /**
+   * Handles RETURN_REQUESTED event.
+   */
+  async handleReturnRequested(event) {
+    const { returnId, orderId, userId, userEmail, originalAmount, currency, reason, correlationId } = event;
+    const email = userEmail || `${userId}@ecommerce-customer.com`;
+    const subject = `↩️ Return Request Received [Order #${orderId || "N/A"}]`;
+
+    const htmlContent = `
+      <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff;">
+        <h1 style="color: #4f46e5; margin: 0 0 12px; font-size: 22px;">↩️ Return Request Received</h1>
+        <p style="margin: 6px 0; color: #334155;"><strong>Return ID:</strong> ${returnId || "N/A"}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Order ID:</strong> ${orderId}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Amount:</strong> ${formatMoney(originalAmount, currency)}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Reason:</strong> ${reason || "Customer return"}</p>
+      </div>
+    `;
+
+    return await this._dispatchAndLog({
+      userId: String(userId || "guest"),
+      orderId: String(orderId),
+      recipientEmail: email,
+      type: "RETURN_REQUESTED",
+      subject,
+      htmlContent,
+      correlationId,
+      metadata: { returnId, originalAmount, currency, reason, eventTimestamp: event.timestamp },
+    });
+  }
+
+  /**
+   * Handles REFUND_PROCESSED event.
+   */
+  async handleRefundProcessed(event) {
+    const {
+      returnId,
+      orderId,
+      userId,
+      userEmail,
+      refundAmount,
+      currency,
+      refundType,
+      refundTransactionId,
+      paymentGateway,
+      correlationId,
+    } = event;
+    const email = userEmail || `${userId}@ecommerce-customer.com`;
+    const subject = `💸 Refund Processed [Order #${orderId || "N/A"}]`;
+
+    const htmlContent = `
+      <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff;">
+        <h1 style="color: #16a34a; margin: 0 0 12px; font-size: 22px;">💸 Refund Processed</h1>
+        <p style="margin: 6px 0; color: #334155;"><strong>Return ID:</strong> ${returnId || "N/A"}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Order ID:</strong> ${orderId}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Refund Amount:</strong> ${formatMoney(refundAmount, currency)} (${refundType || "FULL"})</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Transaction ID:</strong> ${refundTransactionId || "N/A"}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Gateway:</strong> ${paymentGateway || "Original_Payment"}</p>
+      </div>
+    `;
+
+    return await this._dispatchAndLog({
+      userId: String(userId || "guest"),
+      orderId: String(orderId),
+      recipientEmail: email,
+      type: "REFUND_PROCESSED",
+      subject,
+      htmlContent,
+      correlationId,
+      metadata: {
+        returnId,
+        refundAmount,
+        currency,
+        refundType,
+        refundTransactionId,
+        paymentGateway,
+        eventTimestamp: event.timestamp,
+      },
+    });
   }
 
   async getNotificationById(id) {

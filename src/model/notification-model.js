@@ -33,6 +33,8 @@ const notificationSchema = new mongoose.Schema(
         "PAYMENT_SUCCESS",
         "RETURN_REQUESTED",
         "REFUND_PROCESSED",
+        "REFUND_ESCALATED",
+        "REFUND_DENIED",
         "WELCOME_EMAIL",
         "CUSTOM",
       ],

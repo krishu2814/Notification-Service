@@ -94,6 +94,30 @@ class NotificationConsumer {
       },
     });
 
+    // 7. REFUND_ESCALATED Consumer
+    await startConsumer({
+      queueName: "notification_refund_escalated_queue",
+      routingKey: "REFUND_ESCALATED",
+      handler: async (event) => {
+        if (!event.orderId || !event.userId || event.event !== "REFUND_ESCALATED" || event.corruptData) {
+          throw new Error("Invalid REFUND_ESCALATED event: Missing required fields or corrupted payload");
+        }
+        await this.notificationService.handleRefundEscalated(event);
+      },
+    });
+
+    // 8. REFUND_DENIED Consumer
+    await startConsumer({
+      queueName: "notification_refund_denied_queue",
+      routingKey: "REFUND_DENIED",
+      handler: async (event) => {
+        if (!event.orderId || !event.userId || event.event !== "REFUND_DENIED" || event.corruptData) {
+          throw new Error("Invalid REFUND_DENIED event: Missing required fields or corrupted payload");
+        }
+        await this.notificationService.handleRefundDenied(event);
+      },
+    });
+
     console.log("[Notification Consumers] All notification queues successfully registered and listening");
   }
 }

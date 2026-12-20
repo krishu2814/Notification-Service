@@ -303,6 +303,68 @@ class NotificationService {
     });
   }
 
+  /**
+   * Handles REFUND_ESCALATED event.
+   */
+  async handleRefundEscalated(event) {
+    const { returnId, orderId, userId, userEmail, computedAmount, currency, reasonCode, summary, correlationId } = event;
+    const email = userEmail || `${userId}@ecommerce-customer.com`;
+    const subject = `⏳ Refund Under Specialist Review [Order #${orderId || "N/A"}]`;
+
+    const htmlContent = `
+      <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff;">
+        <h1 style="color: #d97706; margin: 0 0 12px; font-size: 22px;">⏳ Refund Request Under Review</h1>
+        <p style="margin: 6px 0; color: #334155;"><strong>Ticket ID:</strong> ${returnId || "N/A"}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Order ID:</strong> ${orderId}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Evaluated Amount:</strong> ${formatMoney(computedAmount, currency)}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Reason Code:</strong> ${reasonCode || "MANUAL_REVIEW"}</p>
+        <p style="color: #64748b; font-size: 13px;">${summary || "Our support team will review your request within 24 business hours."}</p>
+      </div>
+    `;
+
+    return await this._dispatchAndLog({
+      userId: String(userId || "guest"),
+      orderId: String(orderId),
+      recipientEmail: email,
+      type: "REFUND_ESCALATED",
+      subject,
+      htmlContent,
+      correlationId,
+      metadata: { returnId, computedAmount, currency, reasonCode, summary, eventTimestamp: event.timestamp },
+    });
+  }
+
+  /**
+   * Handles REFUND_DENIED event.
+   */
+  async handleRefundDenied(event) {
+    const { returnId, orderId, userId, userEmail, computedAmount, currency, reasonCode, summary, correlationId } = event;
+    const email = userEmail || `${userId}@ecommerce-customer.com`;
+    const subject = `ℹ️ Refund Request Declined [Order #${orderId || "N/A"}]`;
+
+    const htmlContent = `
+      <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff;">
+        <h1 style="color: #dc2626; margin: 0 0 12px; font-size: 22px;">Refund Request Declined</h1>
+        <p style="margin: 6px 0; color: #334155;"><strong>Ticket ID:</strong> ${returnId || "N/A"}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Order ID:</strong> ${orderId}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Amount:</strong> ${formatMoney(computedAmount, currency)}</p>
+        <p style="margin: 6px 0; color: #334155;"><strong>Policy Reason:</strong> ${reasonCode || "POLICY_INELIGIBLE"}</p>
+        <p style="color: #64748b; font-size: 13px;">${summary || "This request does not meet our return and refund policy criteria."}</p>
+      </div>
+    `;
+
+    return await this._dispatchAndLog({
+      userId: String(userId || "guest"),
+      orderId: String(orderId),
+      recipientEmail: email,
+      type: "REFUND_DENIED",
+      subject,
+      htmlContent,
+      correlationId,
+      metadata: { returnId, computedAmount, currency, reasonCode, summary, eventTimestamp: event.timestamp },
+    });
+  }
+
   async getNotificationById(id) {
     return await this.notificationRepository.getNotificationById(id);
   }

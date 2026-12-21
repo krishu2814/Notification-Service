@@ -118,6 +118,18 @@ class NotificationConsumer {
       },
     });
 
+    // 9. INVENTORY_RESTOCKED Consumer (Back-in-Stock Alerts + SSE)
+    await startConsumer({
+      queueName: "notification_inventory_restocked_queue",
+      routingKey: "INVENTORY_RESTOCKED",
+      handler: async (event) => {
+        if (!event.productId || event.event !== "INVENTORY_RESTOCKED" || event.corruptData) {
+          throw new Error("Invalid INVENTORY_RESTOCKED event: Missing productId or corrupted payload");
+        }
+        await this.notificationService.handleInventoryRestocked(event);
+      },
+    });
+
     console.log("[Notification Consumers] All notification queues successfully registered and listening");
   }
 }

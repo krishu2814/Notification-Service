@@ -11,6 +11,10 @@ const notificationSchema = new mongoose.Schema(
       type: String,
       index: true,
     },
+    productId: {
+      type: String,
+      index: true,
+    },
     recipientEmail: {
       type: String,
       required: true,
@@ -35,6 +39,7 @@ const notificationSchema = new mongoose.Schema(
         "REFUND_PROCESSED",
         "REFUND_ESCALATED",
         "REFUND_DENIED",
+        "BACK_IN_STOCK",
         "WELCOME_EMAIL",
         "CUSTOM",
       ],

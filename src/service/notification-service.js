@@ -1,6 +1,8 @@
 const NotificationRepository = require("../repository/notification-repository");
+const RestockSubscriptionRepository = require("../repository/restock-subscription-repository");
 const { createTransporter } = require("../config/emailConfig");
 const { EMAIL_FROM } = require("../config/serverConfig");
+const defaultSseHub = require("../utils/sse-hub");
 
 const formatMoney = (amount, currency = "INR") => {
   const code = String(currency || "INR").toUpperCase();
@@ -9,16 +11,26 @@ const formatMoney = (amount, currency = "INR") => {
 };
 
 class NotificationService {
-  constructor() {
-    this.notificationRepository = new NotificationRepository();
+  constructor({
+    notificationRepository,
+    restockSubscriptionRepository,
+    sseHub,
+    transporterFactory,
+  } = {}) {
+    this.notificationRepository = notificationRepository || new NotificationRepository();
+    this.restockSubscriptionRepository =
+      restockSubscriptionRepository || new RestockSubscriptionRepository();
+    this.sseHub = sseHub || defaultSseHub;
+    this.transporterFactory = transporterFactory || createTransporter;
   }
 
   /**
-   * Helper to dispatch email and persist notification log.
+   * Helper to dispatch email, persist notification log, and push live SSE frames.
    */
   async _dispatchAndLog({
     userId,
     orderId,
+    productId,
     recipientEmail,
     recipientPhone,
     type,
@@ -30,6 +42,7 @@ class NotificationService {
     const notification = await this.notificationRepository.createNotification({
       userId,
       orderId,
+      productId,
       recipientEmail,
       recipientPhone,
       channel: "EMAIL",
@@ -42,7 +55,7 @@ class NotificationService {
     });
 
     try {
-      const transporter = await createTransporter();
+      const transporter = await this.transporterFactory();
       await transporter.sendMail({
         from: EMAIL_FROM,
         to: recipientEmail,
@@ -55,11 +68,28 @@ class NotificationService {
         "SENT",
       );
 
+      const finalDoc = updated || notification;
+      try {
+        this.sseHub.publish(String(userId), "notification", {
+          _id: finalDoc._id,
+          userId: String(userId),
+          orderId: finalDoc.orderId,
+          productId: finalDoc.productId || productId,
+          type: finalDoc.type || type,
+          subject: finalDoc.subject || subject,
+          content: finalDoc.content || htmlContent,
+          createdAt: finalDoc.createdAt || new Date().toISOString(),
+          metadata,
+        });
+      } catch (sseErr) {
+        console.warn("[Notification Service] SSE broadcast warning:", sseErr.message);
+      }
+
       console.log(
-        `[${correlationId || "corr_unknown"}] [Notification Service] Dispatched ${type} email to ${recipientEmail} for Order ${orderId || "N/A"}`,
+        `[${correlationId || "corr_unknown"}] [Notification Service] Dispatched ${type} notification for User ${userId} (Order=${orderId || "N/A"}, Product=${productId || "N/A"})`,
       );
 
-      return updated;
+      return finalDoc;
     } catch (err) {
       console.error(
         `[${correlationId || "corr_unknown"}] [Notification Service Error] Failed to send email to ${recipientEmail}:`,
@@ -367,6 +397,96 @@ class NotificationService {
 
   async getNotificationById(id) {
     return await this.notificationRepository.getNotificationById(id);
+  }
+
+  async subscribeRestockAlert({ userId, recipientEmail, productId, productName }) {
+    if (!productId) {
+      throw new Error("productId is required to subscribe to restock alerts");
+    }
+    return await this.restockSubscriptionRepository.upsertSubscription({
+      userId: String(userId),
+      recipientEmail: recipientEmail || `${userId}@ecommerce-customer.com`,
+      productId: String(productId),
+      productName: productName || "Product",
+    });
+  }
+
+  async getRestockAlerts(userId) {
+    return await this.restockSubscriptionRepository.getByUserId(String(userId));
+  }
+
+  async unsubscribeRestockAlert(userId, productId) {
+    return await this.restockSubscriptionRepository.removeSubscription(
+      String(userId),
+      String(productId),
+    );
+  }
+
+  /**
+   * Handles INVENTORY_RESTOCKED event emitted when stock rises from <= 0 to > 0.
+   * Notifies all active subscribers via Notification DB, email transport, and real-time SSE.
+   */
+  async handleInventoryRestocked(event) {
+    const productId = String(event?.productId || "");
+    if (!productId) {
+      throw new Error("Invalid INVENTORY_RESTOCKED event: missing productId");
+    }
+
+    const activeSubs = await this.restockSubscriptionRepository.getActiveByProductId(productId);
+    if (!Array.isArray(activeSubs) || activeSubs.length === 0) {
+      return { notifiedCount: 0, productId };
+    }
+
+    let notifiedCount = 0;
+    for (const sub of activeSubs) {
+      const label = sub.productName || `Item ${productId.slice(-6)}`;
+      const available = Number(event.newAvailable ?? event.quantity ?? 1);
+      const subject = `🔔 Back in Stock: ${label}`;
+      const htmlContent = `
+        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background: #ffffff;">
+          <h1 style="color: #059669; margin: 0 0 12px; font-size: 22px;">🔔 Good News! Your Saved Item Is Restocked</h1>
+          <p style="margin: 6px 0; color: #334155;"><strong>Product:</strong> ${label}</p>
+          <p style="margin: 6px 0; color: #334155;"><strong>Available Units:</strong> ${available}</p>
+          <p style="margin: 6px 0; color: #334155;"><strong>Trigger:</strong> ${event.source || "RESTOCK"}</p>
+          <p style="color: #64748b; font-size: 13px;">Stock is live now on NexStore. Place your order before stock sells out again.</p>
+        </div>
+      `;
+
+      await this._dispatchAndLog({
+        userId: String(sub.userId),
+        productId,
+        recipientEmail: sub.recipientEmail || `${sub.userId}@ecommerce-customer.com`,
+        type: "BACK_IN_STOCK",
+        subject,
+        htmlContent,
+        correlationId: event.correlationId,
+        metadata: {
+          productId,
+          productName: label,
+          newAvailable: available,
+          source: event.source || "RESTOCK",
+          eventTimestamp: event.timestamp,
+        },
+      });
+
+      await this.restockSubscriptionRepository.markNotified(sub._id);
+
+      try {
+        this.sseHub.publish(String(sub.userId), "restock", {
+          productId,
+          productName: label,
+          newAvailable: available,
+          source: event.source || "RESTOCK",
+          timestamp: new Date().toISOString(),
+        });
+      } catch {
+        // Non-fatal if client has no open stream
+      }
+
+      notifiedCount += 1;
+    }
+
+    return { notifiedCount, productId };
   }
 }
 
